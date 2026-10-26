@@ -22,7 +22,9 @@ export const config = {
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '30d',
   cookieName: process.env.COOKIE_NAME || 'dsa_token',
   cookieSecure: process.env.COOKIE_SECURE === 'true' || isProd,
-  corsOrigin: (process.env.CORS_ORIGIN || 'http://localhost:5173').split(',').map(s => s.trim()).filter(Boolean),
+  corsOrigin: process.env.CORS_ORIGIN
+    ? process.env.CORS_ORIGIN.split(',').map(s => s.trim()).filter(Boolean)
+    : (isProd ? [] : ['http://localhost:5173']),
   rateLimit: {
     windowMs: Number(process.env.RATE_LIMIT_WINDOW_MS || 60_000),
     max: Number(process.env.RATE_LIMIT_MAX || 200),
