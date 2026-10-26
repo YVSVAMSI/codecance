@@ -24,7 +24,7 @@ export const config = {
   cookieSecure: process.env.COOKIE_SECURE === 'true' || isProd,
   corsOrigin: process.env.CORS_ORIGIN
     ? process.env.CORS_ORIGIN.split(',').map(s => s.trim()).filter(Boolean)
-    : (isProd ? [] : ['http://localhost:5173']),
+    : (isProd ? false : ['http://localhost:5173']),
   rateLimit: {
     windowMs: Number(process.env.RATE_LIMIT_WINDOW_MS || 60_000),
     max: Number(process.env.RATE_LIMIT_MAX || 200),
@@ -37,6 +37,6 @@ export const config = {
     maxAttempts: Number(process.env.OTP_MAX_ATTEMPTS || 5),
     maxResends: Number(process.env.OTP_MAX_RESENDS || 5),
   },
-  resendApiKey: process.env.RESEND_API_KEY,
+  resendApiKey: requireEnv('RESEND_API_KEY'),
   emailFrom: process.env.EMAIL_FROM || 'CodeCance <onboarding@resend.dev>',
 };
