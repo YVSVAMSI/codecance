@@ -42,4 +42,12 @@ describe('config.js requireEnv', () => {
       'Missing required environment variable: NON_EXISTENT_PROD_SECRET'
     );
   });
+
+  it('throws an error when JWT_SECRET is under 32 characters in production mode', async () => {
+    process.env.NODE_ENV = 'production';
+    process.env.JWT_SECRET = 'short-secret';
+    await expect(async () => {
+      await import('../server/config.js');
+    }).rejects.toThrow('JWT_SECRET must be at least 32 characters long in production');
+  });
 });

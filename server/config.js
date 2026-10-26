@@ -8,6 +8,9 @@ export function requireEnv(name) {
   if (isProd && !value) {
     throw new Error(`Missing required environment variable: ${name}`);
   }
+  if (isProd && name === 'JWT_SECRET' && value && value.length < 32) {
+    throw new Error('JWT_SECRET must be at least 32 characters long in production');
+  }
   return value;
 }
 
