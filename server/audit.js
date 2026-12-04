@@ -1,3 +1,5 @@
+import { logger } from './logger.js';
+
 export async function logAudit(prisma, { actorId, action, targetUserId = null, ip = null, metadata = null }) {
   try {
     await prisma.auditLog.create({
@@ -9,8 +11,9 @@ export async function logAudit(prisma, { actorId, action, targetUserId = null, i
         metadata: metadata ? JSON.stringify(metadata) : null,
       },
     });
+    logger.info({ audit: { actorId, action, targetUserId, ip } }, 'Audit event recorded');
   } catch (err) {
     // Audit logging must never break the main request flow.
-    console.error('Audit log write failed:', err.message);
+    logger.error({ err, action, actorId }, 'Audit log write failed');
   }
 }

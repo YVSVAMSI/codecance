@@ -1,4 +1,5 @@
 import { config } from './config.js';
+import { logger } from './logger.js';
 
 /**
  * Send an OTP verification email through Resend.
@@ -11,9 +12,8 @@ export async function sendOtpEmail({ email, code }) {
     if (config.isProd) {
       throw new Error('RESEND_API_KEY is required to send verification emails in production.');
     }
-    // Dev fallback: print the code so local testing works without a provider.
-    // eslint-disable-next-line no-console
-    console.log(`[dev-email] OTP for ${email}:\n\n        ${code}\n`);
+    // Dev fallback: log to console with safety
+    logger.info({ devEmail: { to: email } }, `[dev-email] OTP dispatched for ${email}: ${code}`);
     return { ok: true, dev: true };
   }
 

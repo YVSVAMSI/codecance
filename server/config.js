@@ -8,6 +8,9 @@ export function requireEnv(name) {
   if (isProd && !value) {
     throw new Error(`Missing required environment variable: ${name}`);
   }
+  if (isProd && name === 'JWT_SECRET' && value && value.length < 32) {
+    throw new Error('JWT_SECRET must be at least 32 characters long in production');
+  }
   return value;
 }
 
@@ -19,7 +22,9 @@ export const config = {
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '30d',
   cookieName: process.env.COOKIE_NAME || 'dsa_token',
   cookieSecure: process.env.COOKIE_SECURE === 'true' || isProd,
-  corsOrigin: (process.env.CORS_ORIGIN || 'http://localhost:5173').split(',').map(s => s.trim()).filter(Boolean),
+  corsOrigin: process.env.CORS_ORIGIN
+    ? process.env.CORS_ORIGIN.split(',').map(s => s.trim()).filter(Boolean)
+    : (isProd ? false : ['http://localhost:5173']),
   rateLimit: {
     windowMs: Number(process.env.RATE_LIMIT_WINDOW_MS || 60_000),
     max: Number(process.env.RATE_LIMIT_MAX || 200),
@@ -32,6 +37,6 @@ export const config = {
     maxAttempts: Number(process.env.OTP_MAX_ATTEMPTS || 5),
     maxResends: Number(process.env.OTP_MAX_RESENDS || 5),
   },
-  resendApiKey: process.env.RESEND_API_KEY,
+  resendApiKey: requireEnv('RESEND_API_KEY'),
   emailFrom: process.env.EMAIL_FROM || 'CodeCance <onboarding@resend.dev>',
 };
