@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { evaluateSemanticAnswer } from '../server/semanticEvaluator.js';
+import { PATTERN_HUNT_PROBLEMS } from '../server/seedPatternHunt.js';
+import { PATTERN_FAMILIES, evaluateSemanticAnswer } from '../server/semanticEvaluator.js';
 
 describe('semanticEvaluator.js unit tests', () => {
   describe('1. Input validation & null/empty/whitespace handling', () => {
@@ -202,5 +203,32 @@ describe('semanticEvaluator.js unit tests', () => {
       expect(res.validApproach).toBe(false);
       expect(res.feedbackExplanation).toContain('is not appropriate for this problem');
     });
+  });
+});
+
+describe('Pattern Hunt families', () => {
+  it('maps every seeded name and accepts its full label', () => {
+    const names = new Set(PATTERN_HUNT_PROBLEMS.map(problem => problem.patternName));
+    for (const name of names) {
+      expect(PATTERN_FAMILIES[name], name).toBeTruthy();
+      expect(evaluateSemanticAnswer(name, name).validApproach, name).toBe(true);
+    }
+  });
+
+  it.each([
+    ['sort the array', 'Sorting-Based Problems', 'Sorting', true],
+    ['sort the array and use two pointers', 'Sorting-Based Problems', 'Sorting', true],
+    ['sort the array and use two pointers', 'Two Pointer', 'Two Pointers', true],
+    ['use a pointer to iterate', 'Two Pointer', null, false],
+    ['use a pointer to iterate with two pointers', 'Two Pointer', null, false],
+    ['I just loop through everything', 'Sorting-Based Problems', null, false],
+    ['assortment of values', 'Sorting-Based Problems', null, false],
+    ['roadmap', 'Hashing', null, false],
+    ['topological sort', 'Sorting-Based Problems', 'Topological Sort', false],
+    ['stack', 'Monotonic Stack', 'Stack', false],
+  ])('evaluates "%s" for %s', (answer, expected, recognized, valid) => {
+    const result = evaluateSemanticAnswer(answer, expected);
+    expect(result.recognizedPattern).toBe(recognized);
+    expect(result.validApproach).toBe(valid);
   });
 });

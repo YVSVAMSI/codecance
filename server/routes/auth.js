@@ -84,7 +84,7 @@ export function createAuthRouter(prisma) {
       const decoded = jwt.verify(token, config.jwtSecret);
       const user = await prisma.user.findUnique({
         where: { id: decoded.userId },
-        select: { id: true, email: true, name: true, role: true, isActive: true, emailVerified: true, passwordHash: true },
+        select: { id: true, email: true, name: true, role: true, isActive: true, emailVerified: true },
       });
       if (!user) {
         return res.status(401).json({ error: 'User no longer exists' });
@@ -95,15 +95,9 @@ export function createAuthRouter(prisma) {
       if (!user.emailVerified) {
         return res.status(403).json({ error: 'Please verify your email to continue', needsVerification: true, email: user.email });
       }
-      req.user = user;
-      req.user.id = user.id;
-      req.user.role = user.role;
-      req.user.email = user.email;
-      req.user.name = user.name;
-      req.user.isActive = user.isActive;
-      req.user.emailVerified = user.emailVerified;
+      req.user = safeUser(user);
       next();
-    } catch (err) {
+    } catch {
       return res.status(401).json({ error: 'Invalid or expired token' });
     }
   };
@@ -302,23 +296,12 @@ export function createAuthRouter(prisma) {
     res.json({ success: true });
   });
 
-  // GET /api/auth/me
-  router.get('/me', authenticate, (req, res) => {
-    res.json({ user: safeUser(req.user) });
-  });
-
   // DELETE /api/auth/delete-account - delete the user and ALL of their user-specific data.
   // Global A2Z topics, patterns, and Pattern Hunt problems are NEVER touched.
   router.delete('/delete-account', authenticate, async (req, res) => {
     try {
       const userId = req.user.id;
 
-      await prisma.revision.deleteMany({ where: { userId } });
-      await prisma.attempt.deleteMany({ where: { userId } });
-      await prisma.question.deleteMany({ where: { userId } });
-      await prisma.settings.deleteMany({ where: { userId } });
-      await prisma.topic.deleteMany({ where: { createdBy: userId } });
-      await prisma.pattern.deleteMany({ where: { createdBy: userId } });
       await prisma.user.delete({ where: { id: userId } });
 
       clearAuthCookie(res);
@@ -329,5 +312,113 @@ export function createAuthRouter(prisma) {
     }
   });
 
-  return { router, authenticate, requireRole, VALID_ROLES };
+  const adminRouter = express.Router();
+  adminRouter.use(authenticate, requireRole('ADMIN'));
+
+  // GET /api/admin/users?q= - list users with counts. q filters by email fragment.
+  adminRouter.get('/', async (req, res) => {
+    try {
+      const adminId = req.user.id;
+      const q = (req.query.q || '').trim();
+      const users = await prisma.user.findMany({
+        where: q ? { email: { contains: q, mode: 'insensitive' } } : undefined,
+        orderBy: { createdAt: 'desc' },
+        select: { id: true, email: true, name: true, role: true, isActive: true, emailVerified: true, createdAt: true, lastLoginAt: true },
+      });
+
+      const allQuestions = await prisma.question.findMany({
+        where: { userId: { in: users.map(u => u.id) } },
+        select: { userId: true, status: true },
+      });
+
+      const userList = users.map(u => {
+        const userQs = allQuestions.filter(q => q.userId === u.id);
+        const solved = userQs.filter(q => q.status === 'Solved').length;
+        return {
+          id: u.id,
+          email: u.email,
+          name: u.name || '',
+          role: u.role,
+          isActive: u.isActive,
+          isVerified: u.emailVerified,
+          lastLoginAt: u.lastLoginAt,
+          createdAt: u.createdAt,
+          totalQuestionsLogged: userQs.length,
+          questionsSolved: solved,
+        };
+      });
+
+      await logAudit(prisma, { actorId: adminId, action: 'ADMIN.USER_LIST', metadata: { query: q, count: userList.length } });
+      res.json({ users: userList });
+    } catch (err) {
+      console.error('Admin get users error:', err);
+      res.status(500).json({ error: 'Failed to fetch user list' });
+    }
+  });
+
+  // PATCH /api/admin/users/:userId - update role and/or active status
+  adminRouter.patch('/:userId', async (req, res) => {
+    try {
+      const adminId = req.user.id;
+      const targetUserId = req.params.userId;
+      const { role, isActive } = req.body;
+
+      if (targetUserId === adminId) {
+        return res.status(400).json({ error: 'You cannot modify your own account' });
+      }
+
+      const target = await prisma.user.findUnique({ where: { id: targetUserId } });
+      if (!target) return res.status(404).json({ error: 'User not found' });
+
+      const data = {};
+      if (role !== undefined) {
+        if (!VALID_ROLES.includes(role)) return res.status(400).json({ error: 'Invalid role' });
+        data.role = role;
+        await logAudit(prisma, { actorId: adminId, action: 'ADMIN.ROLE_CHANGE', targetUserId, metadata: { email: target.email, role } });
+      }
+      if (isActive !== undefined) {
+        data.isActive = !!isActive;
+        await logAudit(prisma, { actorId: adminId, action: isActive ? 'ADMIN.USER_ENABLE' : 'ADMIN.USER_DISABLE', targetUserId, metadata: { email: target.email } });
+      }
+
+      const updated = await prisma.user.update({
+        where: { id: targetUserId },
+        data,
+        select: { id: true, email: true, role: true, isActive: true },
+      });
+
+      res.json({ user: updated });
+    } catch (err) {
+      console.error('Admin update user error:', err);
+      res.status(500).json({ error: 'Failed to update user' });
+    }
+  });
+
+  // DELETE /api/admin/users/:userId - admin delete user and all their data
+  adminRouter.delete('/:userId', async (req, res) => {
+    try {
+      const adminId = req.user.id;
+      const targetUserId = req.params.userId;
+
+      if (targetUserId === adminId) {
+        return res.status(400).json({ error: 'You cannot delete your own account here' });
+      }
+
+      const targetUser = await prisma.user.findUnique({ where: { id: targetUserId } });
+      if (!targetUser) return res.status(404).json({ error: 'User not found' });
+
+      await prisma.user.delete({ where: { id: targetUserId } });
+      await logAudit(prisma, {
+        actorId: adminId,
+        action: 'ADMIN.USER_DELETE',
+        metadata: { targetUserId, email: targetUser.email },
+      });
+      res.json({ success: true, message: `User ${targetUser.email} and all associated data deleted successfully` });
+    } catch (err) {
+      console.error('Admin delete user error:', err);
+      res.status(500).json({ error: 'Failed to delete user' });
+    }
+  });
+
+  return { router, authenticate, adminRouter };
 }
