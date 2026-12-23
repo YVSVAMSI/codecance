@@ -51,6 +51,20 @@ describe('Tracker session', () => {
     expect(prisma.patternHuntProblem.findMany).toHaveBeenCalledTimes(1);
   });
 
+  it('regrades a saved answer for feedback and analytics without changing history', async () => {
+    const { prisma, client, cookie } = session();
+    const title = 'Two Sum (sorted array)';
+    prisma.patternHuntProblem.findMany.mockResolvedValue([{ id: 'a', title, patternName: 'Two Sum' }]);
+    prisma.question.findMany.mockResolvedValue([{
+      id: 'q', keyConcept: title, patternId: 'p', userPatternInput: 'Sliding window',
+      recognitionCorrect: false, isPatternHunt: true, nextRevision: '2028-03-02',
+    }]);
+    const { body } = await client.get('/api/data').set('Cookie', cookie).expect(200);
+    expect(body.questions[0]).toMatchObject({ recognitionCredit: 0.5, nextRevision: '2028-03-02' });
+    expect(body.problems[0].userProgress.evaluation).toMatchObject({ credit: 0.5, expectedPattern: 'Two Pointers' });
+    expect(body.weakSpots[0].accuracy).toBe(50);
+  });
+
   it('mounts the admin panel at the client URL and enforces roles', async () => {
     const { client, cookie } = session('ADMIN');
     await client.get('/api/admin/users').set('Cookie', cookie).expect(200);
@@ -94,5 +108,31 @@ describe('Pattern Hunt scheduling', () => {
     }).expect(200);
     expect(prisma.settings.findUnique).toHaveBeenCalledWith({ where: { userId: 'viewer' } });
     expect(body.question.nextRevision).toBe(expected);
+  });
+});
+
+describe('Two Sum feedback', () => {
+  it.each([
+    ['Two Sum (sorted array)', 'Sliding window', false, 'Two Pointers', 'contiguous range'],
+    ['Two Sum (sorted array)', 'two pointers', true, 'Two Pointers', 'Correct!'],
+    ['Two Sum (HashMap)', 'hash map', true, 'Hashing / HashMap', 'Correct!'],
+    ['Two Sum (HashMap)', 'Sliding window', false, 'Hashing / HashMap', 'complement'],
+  ])('explains %s for "%s" when updating an attempt', async (title, keyConcept, valid, expected, hint) => {
+    const { prisma, client, cookie } = session();
+    prisma.patternHuntProblem.findUnique = vi.fn().mockResolvedValue({
+      id: 'a', title, topicName: 'Arrays', patternName: 'Two Sum',
+    });
+    prisma.topic.findFirst = vi.fn().mockResolvedValue({ id: 't' });
+    prisma.pattern.findFirst = vi.fn().mockResolvedValue({ id: 'p' });
+    prisma.question.findMany.mockResolvedValue([{ id: 'q', keyConcept: title, patternId: 'p' }]);
+    prisma.question.update = vi.fn(({ data }) => data);
+    const { body } = await client.post('/api/pattern-hunt/submit').set('Cookie', cookie).send({
+      problemId: 'a', keyConcept, confidence: 'Yellow', status: 'Attempted',
+    }).expect(200);
+
+    expect(body.recognitionCorrect).toBe(valid);
+    expect(body.expectedPattern).toBe(expected);
+    expect(body.evaluation.feedbackExplanation).toContain(hint);
+    expect(body.question.recognitionCorrect).toBe(valid);
   });
 });

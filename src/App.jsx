@@ -119,11 +119,11 @@ function calcPatternStats(pattern, questions, settings){
   const red = solvedQs.filter(q => q.confidence === "Red").length;
   const hintCount = solvedQs.filter(q => q.neededHint).length;
 
-  const recCorrect = qsForPattern.filter(q => q.recognitionCorrect === true).length;
+  const recPoints = qsForPattern.reduce((sum, q) => sum + (q.recognitionCredit ?? Number(q.recognitionCorrect === true)), 0);
   const recTotal = qsForPattern.filter(q => q.recognitionCorrect != null).length;
-  const recAccuracy = recTotal > 0 ? Math.round((recCorrect / recTotal) * 100) : null;
+  const recAccuracy = recTotal > 0 ? Math.round((recPoints / recTotal) * 100) : null;
 
-  const stats = { total, completed, green, yellow, red, hintCount, recCorrect, recTotal, recAccuracy };
+  const stats = { total, completed, green, yellow, red, hintCount, recPoints, recTotal, recAccuracy };
   const status = patternStatus(stats, settings);
   const weak = completed > 0 && (red > 0 || (yellow / Math.max(1, completed)) >= (settings?.weakYellowPct ?? 0.4));
 
@@ -141,10 +141,10 @@ function calcPatternStats(pattern, questions, settings){
       reportText = `⚠️ ${red} Red question(s) need review. ${hintCount > 0 ? hintCount + ' hint(s) used.' : ''}`;
       reportTone = "red";
     } else if (yellow > 0) {
-      reportText = `⚡ ${yellow} Yellow question(s). ${recAccuracy != null ? recAccuracy + '% recognition accuracy.' : 'Needs practice.'}`;
+      reportText = `⚡ ${yellow} Yellow question(s). ${recAccuracy != null ? recAccuracy + '% recognition score.' : 'Needs practice.'}`;
       reportTone = "yellow";
     } else {
-      reportText = `✓ ${completed}/${total} Solved. ${recAccuracy != null ? recAccuracy + '% pattern accuracy.' : ''}`;
+      reportText = `✓ ${completed}/${total} Solved. ${recAccuracy != null ? recAccuracy + '% recognition score.' : ''}`;
       reportTone = "green";
     }
   } else if (total > 0) {
@@ -388,12 +388,16 @@ function useApiTracker() {
     setQuestions([]);
     setRevisions([]);
     setPhProblems([]);
+    setWeakSpots([]);
   };
 
   const deleteQuestion = async (id) => {
     const res = await authFetch(`/api/questions/${id}`, { method: "DELETE" });
     if (!res.ok) throw new Error("Failed to delete question");
     setQuestions((prev) => prev.filter((q) => q.id !== id));
+    setPhProblems(prev => prev.map(problem => problem.userProgress?.questionId === id
+      ? { ...problem, userProgress: null }
+      : problem));
     setRevisions((prev) => prev.filter((r) => r.questionId !== id));
   };
 
@@ -420,7 +424,7 @@ function useApiTracker() {
     const data = await safeJson(res);
     if (!res.ok) throw new Error(data.error || "Failed to submit revision");
     setRevisions((prev) => [data.revision, ...prev]);
-    setQuestions((prev) => prev.map((q) => (q.id === question.id ? data.question : q)));
+    setQuestions((prev) => prev.map((q) => (q.id === question.id ? { ...q, ...data.question } : q)));
   };
 
   const submitPatternHuntAttempt = async (subData) => {
@@ -776,6 +780,12 @@ function AuthScreen({ onLogin, onSignup, onVerify, onResendOtp }) {
 }
 
 /* ============================== PATTERN HUNT COMPONENT ============================== */
+function RecognitionBadge({ credit }) {
+  if (credit === 1) return <Badge tone="green"><Check size={14} /> Full credit · 100%</Badge>;
+  if (credit === 0.5) return <Badge tone="yellow">Related pattern · 50% credit</Badge>;
+  return <Badge tone="red"><AlertTriangle size={14} /> Review technique · 0%</Badge>;
+}
+
 function PatternHunt({ T, onGoto }) {
   const [activeProblem, setActiveProblem] = useState(null);
   const [questionBoxProblem, setQuestionBoxProblem] = useState(null);
@@ -826,10 +836,11 @@ function PatternHunt({ T, onGoto }) {
     setQuestionBoxProblem(randomChoice);
   };
 
-  const openHuntModal = (prob) => {
+  const openHuntModal = (prob, review = false) => {
     setActiveProblem(prob);
-    setEvalResult(null);
     const existing = prob.userProgress;
+    const evaluation = existing?.evaluation;
+    setEvalResult(review && evaluation ? { evaluation, expectedPattern: evaluation.expectedPattern } : null);
     setStatus(existing?.status || "Solved");
     setConfidence(existing?.confidence || "");
     setLastSolvedAt(existing?.lastSolvedAt || localToday());
@@ -952,9 +963,7 @@ function PatternHunt({ T, onGoto }) {
                     <div className="flex items-center gap-2 text-xs mono mr-1">
                       <Badge tone={prog.status === 'Solved' ? 'green' : 'yellow'}>{prog.status}</Badge>
                       {prog.recognitionCorrect != null && (
-                        <Badge tone={prog.recognitionCorrect ? 'green' : 'red'}>
-                          {prog.recognitionCorrect ? 'Correct Pattern 🟢' : 'Incorrect Pattern 🔴'}
-                        </Badge>
+                        <RecognitionBadge credit={prog.recognitionCredit ?? Number(prog.recognitionCorrect)} />
                       )}
                     </div>
                   )}
@@ -971,6 +980,11 @@ function PatternHunt({ T, onGoto }) {
                     </a>
                   )}
 
+                  {prog?.evaluation && (
+                    <button onClick={() => openHuntModal(prob, true)} className="btn-ghost px-3 py-2 rounded-lg text-xs font-semibold">
+                      View feedback
+                    </button>
+                  )}
                   <button onClick={() => openHuntModal(prob)} className="btn-primary px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5">
                     {prog ? 'Update Attempt' : 'Solve / Log Attempt'}
                   </button>
@@ -1054,58 +1068,49 @@ function PatternHunt({ T, onGoto }) {
       {/* Pattern Hunt Tracking Modal */}
       {activeProblem && (
         <Modal title={`Pattern Hunt: ${activeProblem.title}`} onClose={() => { setActiveProblem(null); setEvalResult(null); }} wide>
-          <p className="text-xs mono mb-4" style={{ color: 'var(--muted)' }}>
-            Identify the underlying DSA pattern and log your performance. The pattern is hidden until submission.
-          </p>
+          {!evalResult && (
+            <p className="text-xs mono mb-4" style={{ color: 'var(--muted)' }}>
+              Identify the underlying DSA pattern and log your performance. The pattern is hidden until submission.
+            </p>
+          )}
 
           {evalResult ? (
             <div className="p-4 rounded-lg mb-5 card space-y-3" style={{ background: 'var(--surface2)' }}>
               <div className="flex items-center gap-2 mb-1">
-                {evalResult.recognitionCorrect ? (
-                  <Badge tone="green"><Check size={14} /> Correct Pattern Recognition!</Badge>
-                ) : (
-                  <Badge tone="red"><AlertTriangle size={14} /> Pattern Recognition Inconsistent</Badge>
-                )}
+                <RecognitionBadge credit={evalResult.evaluation.credit} />
               </div>
 
               {evalResult.evaluation && (
                 <div className="p-3.5 rounded-lg space-y-2" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
                   <p className="text-xs font-extrabold uppercase mono flex items-center gap-1.5" style={{ color: 'var(--accent)' }}>
-                    <Activity size={14} /> Semantic Evaluation Report
+                    <Activity size={14} /> Pattern feedback
                   </p>
                   <p className="text-xs font-medium leading-relaxed" style={{ color: 'var(--text)' }}>
                     {evalResult.evaluation.feedbackExplanation}
                   </p>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t text-xs mono" style={{ borderColor: 'var(--border)' }}>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t text-xs" style={{ borderColor: 'var(--border)' }}>
                     <div>
-                      <span style={{ color: 'var(--muted)' }}>Recognized Pattern: </span>
-                      <b style={{ color: 'var(--accent)' }}>{evalResult.evaluation.recognizedPattern || '—'}</b>
+                      <span style={{ color: 'var(--muted)' }}>Your answer</span>
+                      <p className="mono font-semibold break-words">{keyConcept || 'No answer'}</p>
                     </div>
                     <div>
-                      <span style={{ color: 'var(--muted)' }}>Data Structure: </span>
-                      <b>{evalResult.evaluation.recognizedDataStructure || '—'}</b>
-                    </div>
-                    <div>
-                      <span style={{ color: 'var(--muted)' }}>Techniques: </span>
-                      <b>{evalResult.evaluation.techniques.length > 0 ? evalResult.evaluation.techniques.join(', ') : '—'}</b>
+                      <span style={{ color: 'var(--muted)' }}>Suggested technique</span>
+                      <p className="mono font-semibold" style={{ color: 'var(--green)' }}>{evalResult.expectedPattern}</p>
                     </div>
                   </div>
+                  {evalResult.evaluation.alternatives?.length > 0 && (
+                    <p className="text-xs">Other accepted approaches: {evalResult.evaluation.alternatives.join(', ')}</p>
+                  )}
+                  {evalResult.evaluation.recognizedDataStructure && (
+                    <p className="text-xs">Data structure: {evalResult.evaluation.recognizedDataStructure}</p>
+                  )}
+                  {evalResult.evaluation.techniques.length > 0 && (
+                    <p className="text-xs">Techniques mentioned: {evalResult.evaluation.techniques.join(', ')}</p>
+                  )}
                 </div>
               )}
 
-              <div className="text-xs space-y-1 pt-1">
-                <p className="font-semibold">
-                  Your Answer: <span className="mono" style={{ color: 'var(--accent)' }}>"{keyConcept || 'None'}"</span>
-                </p>
-                <p className="font-semibold">
-                  Benchmark Pattern: <span className="mono" style={{ color: 'var(--green)' }}>"{evalResult.expectedPattern}"</span>
-                </p>
-              </div>
-
-              <p className="text-xs" style={{ color: 'var(--muted)' }}>
-                This evaluation measures your <b>underlying problem-solving intent</b> and has been synced with your <b>DSA Roadmap & Patterns</b> view.
-              </p>
               <div className="mt-4 flex justify-between gap-2">
                 <button onClick={() => { setActiveProblem(null); setEvalResult(null); onGoto('roadmap'); }} className="btn-ghost px-4 py-2 rounded-lg text-sm font-semibold">
                   View in Roadmap & Patterns
@@ -1167,7 +1172,7 @@ function PatternHunt({ T, onGoto }) {
                   Cancel
                 </button>
                 <button
-                  disabled={submitting || !status || !confidence || !keyConcept}
+                  disabled={submitting || !status || !confidence || !keyConcept.trim()}
                   onClick={handleSubmit}
                   className="btn-primary px-4 py-2 rounded-lg text-sm disabled:opacity-40 flex items-center gap-1.5"
                 >
@@ -1415,7 +1420,7 @@ function UnifiedRoadmapPatterns({ T, onGoto }){
 
               {selectedPatternForReport.stats.recAccuracy != null && (
                 <div className="p-2.5 rounded-lg text-xs mono font-semibold" style={{ background: 'var(--accent-dim)', color: 'var(--accent)' }}>
-                  🎯 Pattern Recognition Accuracy: {selectedPatternForReport.stats.recAccuracy}% ({selectedPatternForReport.stats.recCorrect}/{selectedPatternForReport.stats.recTotal} correct pattern recognitions)
+                  🎯 Pattern Recognition Score: {selectedPatternForReport.stats.recAccuracy}% ({selectedPatternForReport.stats.recPoints}/{selectedPatternForReport.stats.recTotal} points)
                 </div>
               )}
             </div>
@@ -1516,9 +1521,7 @@ function Tracker({ T, topicById, patternById, onDelete }){
               <Badge tone="neutral">{q.status}</Badge>
               <ConfidenceBadge c={q.confidence} />
               {q.recognitionCorrect != null && (
-                <Badge tone={q.recognitionCorrect ? 'green' : 'red'}>
-                  {q.recognitionCorrect ? 'Correct Pattern 🟢' : 'Incorrect Pattern 🔴'}
-                </Badge>
+                <RecognitionBadge credit={q.recognitionCredit ?? Number(q.recognitionCorrect)} />
               )}
               <span className="text-xs mono" style={{color:'var(--muted)'}}><Clock size={11} className="inline mr-1"/>{fmtDate(q.lastSolvedAt)}</span>
               {q.nextRevision && <span className="text-xs mono" style={{color: q.nextRevision < today ? 'var(--red)' : q.nextRevision === today ? 'var(--yellow)' : 'var(--muted2)'}}><Calendar size={11} className="inline mr-1"/>next {fmtDate(q.nextRevision)}</span>}

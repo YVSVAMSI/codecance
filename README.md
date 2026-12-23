@@ -9,7 +9,7 @@ A full-stack spaced-repetition tracker for mastering Data Structures & Algorithm
 ## Features
 
 - **A2Z Roadmap** — 24 topics and ~250 global patterns shared across all accounts (Arrays, Binary Search, Graphs, DP, etc.).
-- **Pattern Hunt** — 500+ FAANG/Tier-1 problems with LeetCode-style search & filter bar. Solve a problem, guess its hidden pattern, and get instant semantic evaluation of whether your approach is valid (correct / incorrect / valid alternative).
+- **Pattern Hunt** — 500+ FAANG/Tier-1 problems with LeetCode-style search & filter bar. Solve a problem, guess its hidden pattern, and get instant semantic evaluation of whether your approach is valid (full credit for a recognized solution, half credit for a related pattern, or zero for an unrecognized approach).
 - **Question Tracker** — LeetCode-style search + filter pills (topics, patterns, difficulty, status, confidence, due status, sort) for every logged question.
 - **Spaced Repetition** — each solved question is rated Green / Yellow / Red and scheduled for revision (configurable intervals + growth factor). A revision engine prioritizes overdue items.
 - **Daily Revision Queue** — a focused "today" view of everything due or overdue, with a daily streak counter.
@@ -83,6 +83,7 @@ The built app is emitted to `dist/`. In production mode (`NODE_ENV=production`),
 
 1. **Sign up** — a secure account is created (JWT set in an HttpOnly cookie; no token in localStorage). The A2Z roadmap and Pattern Hunt problems are shared global content, auto-seeded once; your own settings and questions are created as you go.
 2. **Pattern Hunt** — pick a problem (or use the random picker), solve it on LeetCode, then type the pattern you think it uses. The server's semantic evaluator compares your answer against the problem's hidden pattern and reports whether your approach is valid.
+   The server uses title-specific guides in `server/problemGuides.js`. Scoring recognizes named strategies and common descriptions. It does not execute submitted code or prove that a solution meets time and space constraints. Open **View feedback** on a saved attempt to see its current score, explanation and alternatives. Scores are recalculated from saved answers when loading the tracker, without changing revision dates.
 3. **Log the attempt** — you must rate the question **Green / Yellow / Red**. The rating drives the revision schedule:
    - Green → next revision in ~7 days
    - Yellow → ~3 days

@@ -20,7 +20,7 @@ function scopePatterns(prisma, userId) {
 function loadProblems(prisma) {
   return prisma.patternHuntProblem.findMany({
     orderBy: { order: 'asc' },
-    select: { id: true, title: true, difficulty: true, problemLink: true },
+    select: { id: true, title: true, difficulty: true, problemLink: true, patternName: true },
   });
 }
 
@@ -37,13 +37,24 @@ function attachCounts(topics, patterns, groups) {
   }));
 }
 
+function findAttempt(questions, problem) {
+  return questions.find(q => q.keyConcept === problem.title)
+    ?? questions.find(q => !q.isPatternHunt && (
+      (problem.problemLink && q.problemLink === problem.problemLink) || q.notes?.includes(problem.title)
+    ));
+}
+
 function patternHuntData(phProblems, userQuestions, patterns) {
+  // Regrade saved answers with today's rubric without writing to the user's history.
+  const questions = userQuestions.map(question => ({ ...question }));
   const problems = phProblems.map(prob => {
-    const matchingQ = userQuestions.find(q =>
-      q.keyConcept === prob.title ||
-      (q.notes && q.notes.includes(prob.title)) ||
-      (q.problemLink && prob.problemLink && q.problemLink === prob.problemLink)
-    );
+    const matchingQ = findAttempt(questions, prob);
+    let evaluation;
+    if (matchingQ?.userPatternInput && prob.patternName) {
+      evaluation = evaluateSemanticAnswer(matchingQ.userPatternInput, prob.patternName, prob.title);
+      matchingQ.recognitionCorrect = evaluation.validApproach;
+      matchingQ.recognitionCredit = evaluation.credit;
+    }
 
     return {
       id: prob.id,
@@ -58,9 +69,11 @@ function patternHuntData(phProblems, userQuestions, patterns) {
         lastSolvedAt: matchingQ.lastSolvedAt,
         timeTaken: matchingQ.timeTaken,
         neededHint: matchingQ.neededHint,
-        userPatternInput: matchingQ.userPatternInput || matchingQ.keyConcept,
+        userPatternInput: matchingQ.userPatternInput || '',
         recognitionCorrect: matchingQ.recognitionCorrect,
-        notes: matchingQ.notes,
+        recognitionCredit: matchingQ.recognitionCredit,
+        evaluation,
+        notes: matchingQ.notes?.replace(/^\[Pattern Hunt Input: .*\]$/gm, '').trimEnd(),
       } : null,
     };
   });
@@ -69,11 +82,11 @@ function patternHuntData(phProblems, userQuestions, patterns) {
   const weakSpots = [];
 
   for (const pat of patterns) {
-    const patQs = userQuestions.filter(q => q.patternId === pat.id && q.userPatternInput);
+    const patQs = questions.filter(q => q.patternId === pat.id && q.userPatternInput);
     if (patQs.length > 0) {
       const totalAttempts = patQs.length;
-      const correctAttempts = patQs.filter(q => q.recognitionCorrect === true).length;
-      const accuracy = Math.round((correctAttempts / totalAttempts) * 100);
+      const points = patQs.reduce((sum, q) => sum + (q.recognitionCredit ?? Number(q.recognitionCorrect === true)), 0);
+      const accuracy = Math.round((points / totalAttempts) * 100);
       const hintsCount = patQs.filter(q => q.neededHint).length;
 
       if (accuracy < 70 || hintsCount >= 2) {
@@ -82,13 +95,13 @@ function patternHuntData(phProblems, userQuestions, patterns) {
           accuracy,
           totalAttempts,
           hintsCount,
-          insight: `Your pattern recognition for ${pat.name} may need more practice. Accuracy is ${accuracy}% across ${totalAttempts} problem(s).`,
+          insight: `Your pattern recognition for ${pat.name} may need more practice. Recognition score: ${accuracy}% across ${totalAttempts} problem(s).`,
         });
       }
     }
   }
 
-  return { problems, weakSpots };
+  return { questions, problems, weakSpots };
 }
 
 function parseSettings(record) {
@@ -147,7 +160,6 @@ export function createTrackerRouter(prisma, authenticate) {
         user: req.user,
         topics,
         patterns: attachCounts(topics, patterns, groups),
-        questions,
         revisions,
         settings: parseSettings(settings),
         ...patternHuntData(problems, questions, patterns),
@@ -168,12 +180,15 @@ export function createTrackerRouter(prisma, authenticate) {
         return res.status(400).json({ error: 'Confidence (Green/Yellow/Red) is required to log an attempt' });
       }
 
+      if (typeof keyConcept !== 'string' || !keyConcept.trim()) {
+        return res.status(400).json({ error: 'Describe your approach before submitting.' });
+      }
       const problem = await prisma.patternHuntProblem.findUnique({ where: { id: problemId } });
       if (!problem) {
         return res.status(404).json({ error: 'Pattern hunt problem not found' });
       }
 
-      const evalResult = evaluateSemanticAnswer(keyConcept, problem.patternName, problem.topicName);
+      const evalResult = evaluateSemanticAnswer(keyConcept, problem.patternName, problem.title);
       const recognitionCorrect = evalResult.validApproach;
 
       // Resolve topic/pattern: user's custom first, then global curriculum.
@@ -193,11 +208,7 @@ export function createTrackerRouter(prisma, authenticate) {
         prisma.question.findMany({ where: { userId } }),
         loadSettings(prisma, userId),
       ]);
-      const existingQ = userQuestions.find(q =>
-        q.keyConcept === problem.title ||
-        (q.notes && q.notes.includes(problem.title)) ||
-        (q.problemLink && problem.problemLink && q.problemLink === problem.problemLink)
-      );
+      const existingQ = findAttempt(userQuestions, problem);
 
       const nextRevision = lastSolvedAt
         ? calculateNextRevision(confidence, existingQ?.revisionCount ?? 0, lastSolvedAt, parseSettings(settings))
@@ -215,7 +226,7 @@ export function createTrackerRouter(prisma, authenticate) {
             timeTaken: timeTaken === '' || timeTaken === undefined ? null : Number(timeTaken),
             neededHint: !!neededHint,
             keyConcept: problem.title,
-            notes: notes ? `${notes}\n[Pattern Hunt Input: ${keyConcept || 'None'}]` : `[Pattern Hunt Input: ${keyConcept || 'None'}]`,
+            notes: notes || null,
             userPatternInput: keyConcept || null,
             recognitionCorrect,
             isPatternHunt: true,
@@ -240,7 +251,7 @@ export function createTrackerRouter(prisma, authenticate) {
             timeTaken: timeTaken === '' || timeTaken === undefined ? null : Number(timeTaken),
             neededHint: !!neededHint,
             keyConcept: problem.title,
-            notes: notes ? `${notes}\n[Pattern Hunt Input: ${keyConcept || 'None'}]` : `[Pattern Hunt Input: ${keyConcept || 'None'}]`,
+            notes: notes || null,
             problemLink: problem.problemLink || null,
             userPatternInput: keyConcept || null,
             recognitionCorrect,
@@ -260,10 +271,9 @@ export function createTrackerRouter(prisma, authenticate) {
       res.json({
         success: true,
         recognitionCorrect,
-        expectedPattern: problem.patternName,
+        expectedPattern: evalResult.expectedPattern,
         evaluation: evalResult,
-        question: questionRecord,
-        questions,
+        question: { ...questionRecord, recognitionCredit: evalResult.credit },
         ...patternHuntData(problems, questions, patterns),
       });
     } catch (err) {
