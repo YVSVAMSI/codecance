@@ -1,14 +1,23 @@
-import { useState, useEffect, useMemo, useCallback } from "react";
-import {
-  PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
-  ResponsiveContainer, Legend
-} from "recharts";
+import { addDaysToDateStr, calculateNextRevision, DEFAULT_INTERVALS } from "../shared/revision.js";
+import { lazy, Suspense, useState, useEffect, useMemo, useCallback } from "react";
 import {
   LayoutDashboard, ListChecks, GitBranch, RotateCcw, BarChart2,
-  Settings as SettingsIcon, Search, X, ChevronRight, ChevronDown, Clock,
-  AlertTriangle, Download, Upload, Trash2, Edit3, ExternalLink, Menu, Flame,
+  Settings as SettingsIcon, Search, X, ChevronRight, Clock,
+  AlertTriangle, Download, Trash2, ExternalLink, Menu, Flame,
   CheckCircle2, Circle, MinusCircle, Calendar, Link2, Save, LogOut, Target, Check, Shuffle, ChevronLeft, ArrowRight, FileText, Activity
 } from "lucide-react";
+
+const ActivityChart = lazy(() => import("./Charts.jsx").then(module => ({ default: module.ActivityChart })));
+const ConfidenceChart = lazy(() => import("./Charts.jsx").then(module => ({ default: module.ConfidenceChart })));
+const TopicChart = lazy(() => import("./Charts.jsx").then(module => ({ default: module.TopicChart })));
+
+function ChartFallback({ height }) {
+  return (
+    <div role="status" className="grid place-items-center text-sm" style={{ height, color: "var(--muted)" }}>
+      Loading chart…
+    </div>
+  );
+}
 
 /* ============================== DESIGN TOKENS ============================== */
 const GlobalStyle = () => (
@@ -64,9 +73,7 @@ const GlobalStyle = () => (
 );
 
 const DEFAULT_SETTINGS = {
-  greenIntervals: [7,14,30,60],
-  yellowIntervals: [3,7,14,30],
-  redIntervals: [1,3,7,14],
+  ...DEFAULT_INTERVALS,
   growthFactor: 1.6,
   masteryMinQuestions: 3,
   masteryGreenPct: 0.7,
@@ -77,41 +84,17 @@ const DIFFICULTIES = ["Easy","Medium","Hard"];
 const STATUSES = ["Solved","Attempted","Bookmarked"];
 const CONFIDENCES = ["Green","Yellow","Red"];
 
-/* ============================== STRING HELPERS ============================== */
-function normalizePatternString(str){
-  if (!str) return "";
-  return str.toLowerCase().replace(/[^a-z0-9]/g, '');
-}
-
 /* ============================== DATE HELPERS ============================== */
 function localToday(){
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 }
 function toUTC(dateStr){ const [y,m,d] = dateStr.split('-').map(Number); return Date.UTC(y,m-1,d); }
-function addDaysToDateStr(dateStr, days){
-  const t = toUTC(dateStr) + days*86400000;
-  const nd = new Date(t);
-  return `${nd.getUTCFullYear()}-${String(nd.getUTCMonth()+1).padStart(2,'0')}-${String(nd.getUTCDate()).padStart(2,'0')}`;
-}
 function daysBetween(a,b){ return Math.round((toUTC(b)-toUTC(a))/86400000); }
 function fmtDate(dateStr){
   if(!dateStr) return "Not set";
   const [y,m,d] = dateStr.split('-').map(Number);
   return new Date(Date.UTC(y,m-1,d)).toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric',timeZone:'UTC'});
-}
-
-/* ============================== REVISION ENGINE ============================== */
-function calculateNextRevision(confidence, revisionCount, baseDateStr, settings){
-  const intervals = settings[`${confidence.toLowerCase()}Intervals`] || [7,14,30];
-  let days;
-  if (revisionCount < intervals.length) days = intervals[revisionCount];
-  else {
-    const last = intervals[intervals.length-1];
-    const extra = revisionCount - intervals.length + 1;
-    days = Math.round(last * Math.pow(settings.growthFactor||1.5, extra));
-  }
-  return addDaysToDateStr(baseDateStr, days);
 }
 
 /* ============================== STATS ENGINE ============================== */
@@ -124,20 +107,9 @@ function patternStatus(stats, settings){
   return "Solved";
 }
 
-function calcPatternStats(pattern, questions, phProblems = [], settings){
-  const normP = normalizePatternString(pattern.name);
-  const phForPattern = (phProblems || []).filter(prob => {
-    if (!normP) return false;
-    const normProbPat = normalizePatternString(prob.patternName);
-    const normTitle = normalizePatternString(prob.title);
-    return normProbPat === normP ||
-           prob.patternName === pattern.name ||
-           (normP.length >= 4 && normProbPat.includes(normP)) ||
-           (normP.length >= 4 && normTitle.includes(normP));
-  });
-
+function calcPatternStats(pattern, questions, settings){
   const qsForPattern = questions.filter(q => q.patternId === pattern.id);
-  const total = pattern.phCount !== undefined ? pattern.phCount : Math.max(phForPattern.length, qsForPattern.length);
+  const total = pattern.phCount ?? qsForPattern.length;
 
   const solvedQs = qsForPattern.filter(q => q.status === "Solved");
   const completed = solvedQs.length;
@@ -183,13 +155,13 @@ function calcPatternStats(pattern, questions, phProblems = [], settings){
   return {
     ...stats, status, weak, lastActivity, nextRevision,
     progress: total ? Math.round((completed / total) * 100) : 0,
-    questions: qsForPattern, reportText, reportTone, phProblems: phForPattern
+    questions: qsForPattern, reportText, reportTone
   };
 }
 
-function calcTopicStats(topic, patterns, questions, phProblems = [], settings){
+function calcTopicStats(topic, patterns, questions, settings){
   const pats = patterns.filter(p => p.topicId === topic.id);
-  const patStats = pats.map(p => ({ pattern: p, stats: calcPatternStats(p, questions, phProblems, settings) }));
+  const patStats = pats.map(p => ({ pattern: p, stats: calcPatternStats(p, questions, settings) }));
   const totalPatterns = pats.length;
   const covered = patStats.filter(p => p.stats.total > 0 && p.stats.completed >= p.stats.total).length;
   const totalQuestions = patStats.reduce((s,p)=>s+p.stats.total,0);
@@ -203,8 +175,8 @@ function calcTopicStats(topic, patterns, questions, phProblems = [], settings){
   };
 }
 
-function calcOverall(topics, patterns, questions, phProblems = [], settings){
-  const topicStats = topics.map(t => ({ topic: t, stats: calcTopicStats(t, patterns, questions, phProblems, settings) }));
+function calcOverall(topics, patterns, questions, settings){
+  const topicStats = topics.map(t => ({ topic: t, stats: calcTopicStats(t, patterns, questions, settings) }));
   const totalPatterns = patterns.length;
   const covered = topicStats.reduce((s,t)=>s+t.stats.covered,0);
   const totalQuestions = topicStats.reduce((s,t)=>s+t.stats.totalQuestions,0);
@@ -227,13 +199,13 @@ function calcOverall(topics, patterns, questions, phProblems = [], settings){
 }
 
 function getWeakPatterns(patterns, questions, settings, limit=5){
-  return patterns.map(p => ({ pattern: p, stats: calcPatternStats(p, questions, [], settings) }))
+  return patterns.map(p => ({ pattern: p, stats: calcPatternStats(p, questions, settings) }))
     .filter(p => p.stats.total > 0 && (p.stats.red > 0 || p.stats.yellow >= p.stats.total/2))
     .sort((a,b)=> (b.stats.red - a.stats.red) || (b.stats.yellow - a.stats.yellow))
     .slice(0, limit);
 }
 function getMasteredPatterns(patterns, questions, settings){
-  return patterns.map(p => ({ pattern: p, stats: calcPatternStats(p, questions, [], settings) }))
+  return patterns.map(p => ({ pattern: p, stats: calcPatternStats(p, questions, settings) }))
     .filter(p => p.stats.status === "Mastered");
 }
 function revisionPriority(q){
@@ -268,7 +240,7 @@ async function safeJson(res) {
     const text = await res.text();
     if (!text || !text.trim()) return {};
     return JSON.parse(text);
-  } catch (err) {
+  } catch {
     return {};
   }
 }
@@ -307,35 +279,28 @@ function useApiTracker() {
     }
     setLoading(true);
     try {
-      const meRes = await authFetch("/api/auth/me");
-      if (!meRes.ok) {
+      const dataRes = await authFetch("/api/data");
+      if (dataRes.status === 403) {
         setToken(false);
         setUser(null);
-        setLoading(false);
         return;
       }
-      const meData = await safeJson(meRes);
-      setUser(meData.user);
-
-      const dataRes = await authFetch("/api/data");
       if (!dataRes.ok) throw new Error("Failed to fetch tracker data");
       const data = await safeJson(dataRes);
 
+      setUser(data.user);
       setTopics(data.topics || []);
       setPatterns(data.patterns || []);
       setQuestions(data.questions || []);
       setRevisions(data.revisions || []);
       setSettings(data.settings ? { ...DEFAULT_SETTINGS, ...data.settings } : DEFAULT_SETTINGS);
 
-      const phRes = await authFetch("/api/pattern-hunt");
-      if (phRes.ok) {
-        const phData = await safeJson(phRes);
-        setPhProblems(phData.problems || []);
-        setWeakSpots(phData.weakSpots || []);
-      }
-
+      setPhProblems(data.problems || []);
+      setWeakSpots(data.weakSpots || []);
       setError(null);
     } catch (e) {
+      setToken(false);
+      setUser(null);
       setError(e.message);
     } finally {
       setLoading(false);
@@ -343,7 +308,12 @@ function useApiTracker() {
   }, [token, authFetch]);
 
   useEffect(() => {
-    loadData();
+    // Skip the discarded effect during React StrictMode's development remount.
+    let active = true;
+    queueMicrotask(() => {
+      if (active) loadData();
+    });
+    return () => { active = false; };
   }, [loadData]);
 
   const login = async (email, password) => {
@@ -410,7 +380,7 @@ function useApiTracker() {
   const logout = async () => {
     try {
       await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
-    } catch (e) { /* cookie cleared server-side regardless */ }
+    } catch { /* Clear the local session even if the request fails. */ }
     setToken(false);
     setUser(null);
     setTopics([]);
@@ -418,23 +388,6 @@ function useApiTracker() {
     setQuestions([]);
     setRevisions([]);
     setPhProblems([]);
-  };
-
-  const updateQuestion = async (id, qData) => {
-    const existing = questions.find((q) => q.id === id);
-    const solveDate = qData.lastSolvedAt || localToday();
-    let nextRevision = existing ? existing.nextRevision : null;
-    if (existing && existing.revisionCount === 0 && qData.confidence) {
-      nextRevision = calculateNextRevision(qData.confidence, 0, solveDate, settings);
-    }
-    const res = await authFetch(`/api/questions/${id}`, {
-      method: "PUT",
-      body: JSON.stringify({ ...qData, lastSolvedAt: solveDate, nextRevision }),
-    });
-    const data = await safeJson(res);
-    if (!res.ok) throw new Error(data.error || "Failed to update question");
-    setQuestions((prev) => prev.map((q) => (q.id === id ? data.question : q)));
-    if (data.patterns) setPatterns(data.patterns);
   };
 
   const deleteQuestion = async (id) => {
@@ -480,52 +433,9 @@ function useApiTracker() {
     if (!res.ok) throw new Error(data.error || "Failed to submit pattern hunt attempt");
 
     if (data.questions) setQuestions(data.questions);
-    if (data.patterns) setPatterns(data.patterns);
-
-    const phRes = await authFetch("/api/pattern-hunt");
-    if (phRes.ok) {
-      const phData = await safeJson(phRes);
-      setPhProblems(phData.problems || []);
-      setWeakSpots(phData.weakSpots || []);
-    }
-
+    setPhProblems(data.problems);
+    setWeakSpots(data.weakSpots);
     return data;
-  };
-
-  const addTopic = async (name) => {
-    const res = await authFetch("/api/topics", {
-      method: "POST",
-      body: JSON.stringify({ name }),
-    });
-    const data = await safeJson(res);
-    if (!res.ok) throw new Error(data.error || "Failed to add topic");
-    setTopics((prev) => [...prev, data.topic]);
-  };
-
-  const deleteTopic = async (id) => {
-    const res = await authFetch(`/api/topics/${id}`, { method: "DELETE" });
-    if (!res.ok) throw new Error("Failed to delete topic");
-    const patIds = patterns.filter((p) => p.topicId === id).map((p) => p.id);
-    setTopics((prev) => prev.filter((t) => t.id !== id));
-    setPatterns((prev) => prev.filter((p) => p.topicId !== id));
-    setQuestions((prev) => prev.filter((q) => !patIds.includes(q.patternId)));
-  };
-
-  const addPattern = async (topicId, name) => {
-    const res = await authFetch("/api/patterns", {
-      method: "POST",
-      body: JSON.stringify({ topicId, name }),
-    });
-    const data = await safeJson(res);
-    if (!res.ok) throw new Error(data.error || "Failed to add pattern");
-    setPatterns((prev) => [...prev, data.pattern]);
-  };
-
-  const deletePattern = async (id) => {
-    const res = await authFetch(`/api/patterns/${id}`, { method: "DELETE" });
-    if (!res.ok) throw new Error("Failed to delete pattern");
-    setPatterns((prev) => prev.filter((p) => p.id !== id));
-    setQuestions((prev) => prev.filter((q) => q.patternId !== id));
   };
 
   const persistSettings = async (newSettings) => {
@@ -555,9 +465,6 @@ function useApiTracker() {
     const res = await authFetch(`/api/admin/users/${userId}`, { method: "DELETE" });
     const data = await safeJson(res);
     if (!res.ok) throw new Error(data.error || "Failed to delete user");
-    if (userId === user?.id) {
-      logout();
-    }
     return data;
   };
 
@@ -574,8 +481,8 @@ function useApiTracker() {
   return {
     token, user, login, signup, logout, verifyOtp, resendOtp, deleteAccount, fetchAdminUsers, deleteAdminUser, updateAdminUser,
     topics, patterns, questions, revisions, phProblems, weakSpots, settings, loading, error,
-    updateQuestion, deleteQuestion, submitRevision, submitPatternHuntAttempt,
-    addTopic, deleteTopic, addPattern, deletePattern, persistSettings, reload: loadData
+    deleteQuestion, submitRevision, submitPatternHuntAttempt,
+    persistSettings
   };
 }
 
@@ -684,7 +591,7 @@ function AuthScreen({ onLogin, onSignup, onVerify, onResendOtp }) {
       // Unverified login -> jump straight to the OTP screen (and resend a code).
       if (error?.needsVerification) {
         startVerification(error.email, 60);
-        try { await onResendOtp(error.email); } catch (e) { /* ignore */ }
+        try { await onResendOtp(error.email); } catch { /* ignore */ }
       } else if (msg.includes("fetch") || msg.includes("JSON") || msg.includes("Unexpected") || msg.includes("Network")) {
         setErr("Could not connect to API server. Please ensure Express is running on port 5050.");
       } else {
@@ -704,7 +611,7 @@ function AuthScreen({ onLogin, onSignup, onVerify, onResendOtp }) {
     } catch (error) {
       if (error?.needsResend || (error?.message || "").includes("expired")) {
         setResendIn(0);
-        try { await onResendOtp(verifyEmail); } catch (e2) { /* ignore */ }
+        try { await onResendOtp(verifyEmail); } catch { /* ignore */ }
       }
       setErr(error?.message || "Verification failed. Try the code again.");
     } finally {
@@ -1291,8 +1198,8 @@ function UnifiedRoadmapPatterns({ T, onGoto }){
 
   const topicStats = useMemo(() => {
     if (!activeTopic) return null;
-    return calcTopicStats(activeTopic, T.patterns, T.questions, T.phProblems, T.settings);
-  }, [activeTopic, T.patterns, T.questions, T.phProblems, T.settings]);
+    return calcTopicStats(activeTopic, T.patterns, T.questions, T.settings);
+  }, [activeTopic, T.patterns, T.questions, T.settings]);
 
   if (!activeTopic || !topicStats) return null;
 
@@ -1315,7 +1222,7 @@ function UnifiedRoadmapPatterns({ T, onGoto }){
       {/* TOPIC NAVIGATION PAGE SELECTOR / SUB-TABS */}
       <div className="card p-2 mb-6 overflow-x-auto scrollbar-thin flex items-center gap-1.5">
         {T.topics.map((t, idx) => {
-          const tStats = calcTopicStats(t, T.patterns, T.questions, T.phProblems, T.settings);
+          const tStats = calcTopicStats(t, T.patterns, T.questions, T.settings);
           const isActive = t.id === activeTopicId;
           return (
             <button
@@ -1766,28 +1673,16 @@ function Analytics({ T, overall }){
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6">
         <div className="card p-4">
           <p className="font-bold text-sm mb-3">Questions Solved — Last 14 Days</p>
-          <ResponsiveContainer width="100%" height={200}>
-            <BarChart data={solvedByDay}>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
-              <XAxis dataKey="day" tick={{ fontSize: 9, fill: 'var(--muted)' }} />
-              <YAxis tick={{ fontSize: 10, fill: 'var(--muted)' }} allowDecimals={false} />
-              <Tooltip contentStyle={{ background:'var(--surface2)', border:'1px solid var(--border)', borderRadius:8, fontSize:12 }} />
-              <Bar dataKey="count" fill="var(--accent)" radius={[3,3,0,0]} />
-            </BarChart>
-          </ResponsiveContainer>
+          <Suspense fallback={<ChartFallback height={200} />}>
+            <ActivityChart data={solvedByDay} color="var(--accent)" />
+          </Suspense>
           <p className="text-[11px] mt-1" style={{color:'var(--muted2)'}}>Based on the Last Solved date you entered, not creation time.</p>
         </div>
         <div className="card p-4">
           <p className="font-bold text-sm mb-3">Revisions Logged — Last 14 Days</p>
-          <ResponsiveContainer width="100%" height={200}>
-            <BarChart data={revisedByDay}>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
-              <XAxis dataKey="day" tick={{ fontSize: 9, fill: 'var(--muted)' }} />
-              <YAxis tick={{ fontSize: 10, fill: 'var(--muted)' }} allowDecimals={false} />
-              <Tooltip contentStyle={{ background:'var(--surface2)', border:'1px solid var(--border)', borderRadius:8, fontSize:12 }} />
-              <Bar dataKey="count" fill="var(--indigo)" radius={[3,3,0,0]} />
-            </BarChart>
-          </ResponsiveContainer>
+          <Suspense fallback={<ChartFallback height={200} />}>
+            <ActivityChart data={revisedByDay} color="var(--indigo)" />
+          </Suspense>
         </div>
       </div>
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -1874,31 +1769,17 @@ function Dashboard({ T, overall, onGoto }){
         <div className="card p-4">
           <p className="font-bold text-sm mb-3">Confidence Distribution</p>
           {confData.length === 0 ? <EmptyNote text="No rated questions yet." /> : (
-            <ResponsiveContainer width="100%" height={220}>
-              <PieChart>
-                <Pie data={confData} dataKey="value" nameKey="name" innerRadius={50} outerRadius={80} paddingAngle={3}>
-                  {confData.map((d,i) => <Cell key={i} fill={d.color} stroke="var(--surface)" />)}
-                </Pie>
-                <Legend wrapperStyle={{ fontSize: 12 }} />
-                <Tooltip contentStyle={{ background:'var(--surface2)', border:'1px solid var(--border)', borderRadius:8, fontSize:12 }} />
-              </PieChart>
-            </ResponsiveContainer>
+            <Suspense fallback={<ChartFallback height={220} />}>
+              <ConfidenceChart data={confData} />
+            </Suspense>
           )}
         </div>
         <div className="card p-4">
           <p className="font-bold text-sm mb-3">Topic Progress vs Coverage</p>
           {topicBarData.length === 0 ? <EmptyNote text="No data yet." /> : (
-            <ResponsiveContainer width="100%" height={220}>
-              <BarChart data={topicBarData}>
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
-                <XAxis dataKey="name" tick={{ fontSize: 9, fill: 'var(--muted)' }} interval={0} angle={-35} textAnchor="end" height={60} />
-                <YAxis tick={{ fontSize: 10, fill: 'var(--muted)' }} />
-                <Tooltip contentStyle={{ background:'var(--surface2)', border:'1px solid var(--border)', borderRadius:8, fontSize:12 }} />
-                <Legend wrapperStyle={{ fontSize: 11 }} />
-                <Bar dataKey="progress" fill="var(--accent)" name="Question Progress %" radius={[3,3,0,0]} />
-                <Bar dataKey="coverage" fill="var(--indigo)" name="Pattern Coverage %" radius={[3,3,0,0]} />
-              </BarChart>
-            </ResponsiveContainer>
+            <Suspense fallback={<ChartFallback height={220} />}>
+              <TopicChart data={topicBarData} />
+            </Suspense>
           )}
         </div>
       </div>
@@ -2037,7 +1918,7 @@ function SettingsPage({ T }){
       XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(T.patterns.map(p=>({Topic:topicById[p.topicId]?.name, Pattern:p.name}))), "Patterns");
       XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(T.revisions.map(r=>({...r}))), "Revisions");
       XLSX.writeFile(wb, "dsa_tracker_export.xlsx");
-    } catch (e) { alert("Excel export needs the xlsx library, which isn't available here — use Export CSV instead."); }
+    } catch { alert("Excel export needs the xlsx library, which isn't available here — use Export CSV instead."); }
   };
 
   return (
@@ -2125,11 +2006,11 @@ function SettingsPage({ T }){
                       <td className="p-2 mono" style={{ color: 'var(--muted)' }}>{u.totalQuestionsLogged}</td>
                       <td className="p-2">
                         <div className="flex items-center justify-end gap-2">
-                          {u.email !== T.user?.email && (
+                          {u.id !== T.user?.id && (
                             <button
                               onClick={async () => {
                                 try {
-                                  const next = !(u.isActive === false);
+                                  const next = !u.isActive;
                                   await T.updateAdminUser(u.id, { isActive: next });
                                   loadUsersList();
                                 } catch (e) { alert(e.message); }
@@ -2141,6 +2022,7 @@ function SettingsPage({ T }){
                             </button>
                           )}
                           <button
+                            disabled={u.id === T.user?.id}
                             onClick={() => handleDeleteSpecificUser(u.id, u.email)}
                             className="px-2.5 py-1 rounded text-xs font-semibold transition-colors flex items-center gap-1"
                             style={{ background: 'var(--red-dim)', color: 'var(--red)', border: '1px solid var(--border)' }}
@@ -2182,7 +2064,7 @@ function SettingsPage({ T }){
 }
 
 /* ============================== REVISION MODAL ============================== */
-function RevisionModal({ question, topic, pattern, settings, onSubmit, onClose }){
+function RevisionModal({ question, topic, pattern, onSubmit, onClose }){
   const [date, setDate] = useState("");
   const [result, setResult] = useState(null); // Green | Yellow | Red
   const canSubmit = date && result;
@@ -2213,14 +2095,13 @@ function RevisionModal({ question, topic, pattern, settings, onSubmit, onClose }
 }
 
 /* ============================== QUESTION DETAIL MODAL ============================== */
-function QuestionDetail({ question, topic, pattern, revisions, onClose, onEdit, onDelete }){
+function QuestionDetail({ question, topic, pattern, revisions, onClose, onDelete }){
   const revs = revisions.filter(r => r.questionId === question.id).sort((a,b)=> a.actualRevisionDate < b.actualRevisionDate ? 1 : -1);
   return (
     <Modal title="Question Details" onClose={onClose} wide>
       <div className="flex items-center justify-between mb-4">
         <p className="mono text-sm path-crumb"><b>{topic?.name}</b> / <b>{pattern?.name}</b> / <b className="text-lg" style={{color:'var(--accent)'}}>#{question.seq}</b></p>
         <div className="flex gap-2">
-          {onEdit && <button onClick={onEdit} className="btn-ghost px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1"><Edit3 size={13}/> Edit</button>}
           <button onClick={onDelete} className="px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1" style={{background:'var(--red-dim)', color:'var(--red)'}}><Trash2 size={13}/> Delete</button>
         </div>
       </div>
@@ -2290,7 +2171,7 @@ export default function App(){
   const [revisingQ, setRevisingQ] = useState(null);
   const [confirmDel, setConfirmDel] = useState(null);
 
-  const overall = useMemo(() => T.loading || !T.user ? null : calcOverall(T.topics, T.patterns, T.questions, T.phProblems, T.settings), [T.loading, T.user, T.topics, T.patterns, T.questions, T.phProblems, T.settings]);
+  const overall = useMemo(() => T.loading || !T.user ? null : calcOverall(T.topics, T.patterns, T.questions, T.settings), [T.loading, T.user, T.topics, T.patterns, T.questions, T.settings]);
 
   if (!T.token || !T.user) {
     if (T.loading) return (
@@ -2424,7 +2305,7 @@ export default function App(){
           onClose={()=>setDetailQ(null)} onDelete={()=>setConfirmDel({ type:'question', id: detailQ.id })} />
       )}
       {revisingQ && (
-        <RevisionModal question={revisingQ} topic={topicById[revisingQ.topicId]} pattern={patternById[revisingQ.patternId]} settings={T.settings}
+        <RevisionModal question={revisingQ} topic={topicById[revisingQ.topicId]} pattern={patternById[revisingQ.patternId]}
           onClose={()=>setRevisingQ(null)} onSubmit={(date, conf)=>submitRevision(revisingQ, date, conf)} />
       )}
       {confirmDel && (

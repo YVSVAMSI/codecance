@@ -25,7 +25,6 @@ model User {
   updatedAt    DateTime @updatedAt
 
   questions          Question[]
-  attempts           Attempt[]
   revisions          Revision[]
   settings           Settings?
   customTopics       Topic[]    @relation("customTopOwnership")
@@ -48,7 +47,7 @@ model Topic {
   patterns  Pattern[]
   questions Question[]
 
-  @@index([isCustom, createdBy])
+  @@index([createdBy, order])
 }
 
 model Pattern {
@@ -65,7 +64,7 @@ model Pattern {
   questions  Question[]
 
   @@index([topicId])
-  @@index([isCustom, createdBy])
+  @@index([createdBy, order])
 }
 
 model Question {
@@ -97,31 +96,11 @@ model Question {
   updatedAt          DateTime @updatedAt
 
   revisions Revision[]
-  attempts  Attempt[]
 
-  @@index([userId])
+  @@index([userId, createdAt])
   @@index([patternId])
   @@index([lastSolvedAt])
   @@index([nextRevision])
-}
-
-model Attempt {
-  id                 String   @id @default(uuid())
-  userId             String
-  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  questionId         String
-  question           Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
-  result             String // Solved, Failed, Attempted
-  timeTaken          Int?
-  hintsUsed          Boolean  @default(false)
-  mistakeType        String? // Conceptual, Implementation, Minor, None
-  userPatternInput   String?
-  recognitionCorrect Boolean?
-  notes              String?
-  attemptedAt        DateTime @default(now())
-
-  @@index([userId])
-  @@index([questionId])
 }
 
 model PatternHuntProblem {
@@ -152,7 +131,7 @@ model Revision {
   nextIntervalDays     Int
   createdAt            DateTime @default(now())
 
-  @@index([userId])
+  @@index([userId, createdAt])
   @@index([questionId])
   @@index([actualRevisionDate])
 }

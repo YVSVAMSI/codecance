@@ -101,10 +101,11 @@ export function createApp(prismaInstance = new PrismaClient()) {
   app.use('/api', globalLimiter);
 
   // Setup routes
-  const { router: authRouter, authenticate, requireRole } = createAuthRouter(prisma);
-  const trackerRouter = createTrackerRouter(prisma, authenticate, requireRole);
+  const { router: authRouter, authenticate, adminRouter } = createAuthRouter(prisma);
+  const trackerRouter = createTrackerRouter(prisma, authenticate);
 
   app.use('/api/auth', authRouter);
+  app.use('/api/admin/users', adminRouter);
   app.use('/api', trackerRouter);
 
   // Serve client in production (built dist/)
@@ -131,20 +132,14 @@ export function createApp(prismaInstance = new PrismaClient()) {
   return { app, prisma };
 }
 
-export function startServer(portToTry = config.port) {
+export async function startServer(portToTry = config.port) {
   const { app, prisma } = createApp();
 
-  const server = app.listen(portToTry, '0.0.0.0', async () => {
-    try {
-      await ensureGlobalContent(prisma);
-    } catch (e) {
-      logger.error({ err: e }, 'Global seed error');
-    }
-    try {
-      await ensurePatternHuntSeed(prisma);
-    } catch (e) {
-      logger.error({ err: e }, 'Pattern Hunt seed error');
-    }
+  // Serve requests only once both datasets are available.
+  await ensureGlobalContent(prisma);
+  await ensurePatternHuntSeed(prisma);
+
+  const server = app.listen(portToTry, '0.0.0.0', () => {
     logger.info(
       { port: portToTry, env: config.isProd ? 'production' : 'development' },
       `CodeCance API Server running on port ${portToTry}`
@@ -183,7 +178,8 @@ export function startServer(portToTry = config.port) {
         process.exit(1);
       }
       logger.warn(`Port ${portToTry} already in use. Trying ${portToTry + 1}...`);
-      startServer(portToTry + 1);
+      portToTry++;
+      server.listen(portToTry, '0.0.0.0');
     } else {
       logger.fatal({ err }, 'Server startup error');
       process.exit(1);
@@ -195,5 +191,8 @@ export function startServer(portToTry = config.port) {
 
 // Auto-start when executed directly
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  startServer();
+  startServer().catch(err => {
+    logger.fatal({ err }, 'Server initialization failed');
+    process.exit(1);
+  });
 }

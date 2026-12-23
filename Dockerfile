@@ -9,6 +9,7 @@ RUN npm ci
 
 COPY vite.config.js index.html postcss.config.js tailwind.config.js ./
 COPY src/ ./src/
+COPY shared/ ./shared/
 
 RUN npm run build
 
@@ -30,6 +31,7 @@ COPY prisma/ ./prisma/
 RUN npx prisma generate
 
 COPY server/ ./server/
+COPY shared/ ./shared/
 COPY --from=frontend-builder /app/dist/ ./dist/
 
 # Run as non-root node user for container security

@@ -29,50 +29,25 @@ function slug(s) {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '').slice(0, 24);
 }
 
-let isSeeding = false;
-
-/**
- * Seeds the global A2Z roadmap (topics + patterns) exactly once.
- * Global rows have isCustom = false and createdBy = null. This replaces the old
- * per-user roadmap seeding so 250 patterns are no longer duplicated per account.
- */
 export async function ensureGlobalContent(prisma) {
-  const count = await prisma.topic.count();
-  if (count > 0 || isSeeding) return;
-
-  isSeeding = true;
-  try {
-    let topicOrder = 0;
-    for (const topicName of Object.keys(ROADMAP_SOURCE)) {
-      const topicId = `t-${topicOrder}-${slug(topicName)}`;
-      await prisma.topic.create({
-        data: {
-          id: topicId,
-          name: topicName,
-          isCustom: false,
-          order: topicOrder,
-        },
+  const topics = [];
+  const patterns = [];
+  for (const [topicOrder, [name, patternNames]] of Object.entries(ROADMAP_SOURCE).entries()) {
+    const topicId = `t-${topicOrder}-${slug(name)}`;
+    topics.push({ id: topicId, name, order: topicOrder });
+    for (const [order, patternName] of patternNames.entries()) {
+      patterns.push({
+        id: `p-${topicOrder}-${order}-${slug(patternName)}`,
+        topicId,
+        name: patternName,
+        order,
       });
-
-      let patternOrder = 0;
-      for (const patName of ROADMAP_SOURCE[topicName]) {
-        const patternId = `p-${topicOrder}-${patternOrder}-${slug(patName)}`;
-        await prisma.pattern.create({
-          data: {
-            id: patternId,
-            topicId,
-            name: patName,
-            seqCounter: 0,
-            isCustom: false,
-            order: patternOrder,
-          },
-        });
-        patternOrder++;
-      }
-      topicOrder++;
     }
-    console.log(`Global A2Z roadmap seeded: ${Object.keys(ROADMAP_SOURCE).length} topics.`);
-  } finally {
-    isSeeding = false;
   }
+
+  // Stable IDs let concurrent startups fill gaps without replacing referenced rows.
+  await prisma.$transaction([
+    prisma.topic.createMany({ data: topics, skipDuplicates: true }),
+    prisma.pattern.createMany({ data: patterns, skipDuplicates: true }),
+  ]);
 }

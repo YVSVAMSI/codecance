@@ -23,7 +23,7 @@ async function checkAndResetAdminUsers() {
       });
       console.log(`✓ Updated password for existing user: ${normEmail} -> password: "${newPassword}"`);
     } else {
-      const newUser = await prisma.user.create({
+      await prisma.user.create({
         data: { email: normEmail, passwordHash: newHash }
       });
       console.log(`✓ Created user: ${normEmail} -> password: "${newPassword}"`);

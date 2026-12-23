@@ -78,6 +78,9 @@ npx prisma migrate dev          # applies prisma/migrations/20260814175526_init
 DATABASE_URL="<neon-url>" npx prisma migrate deploy
 ```
 
+The tracker load migration removes the unused `Attempt` table. It stops if the
+table contains rows. Archive any such rows before applying the migration.
+
 On first production boot the server auto-seeds the **global A2Z curriculum**
 (24 topics / ~254 patterns, once) and the **Pattern Hunt bank** (500 problems,
 idempotent). No per-user seeding exists anymore, so a 10k-user database stays
@@ -124,11 +127,9 @@ Implemented in code:
 - [x] Rate limiting: global + tighter on login/signup
 - [x] CORS allowlist (never `*`), `trust proxy`, 100kb body cap
 - [x] Central error handler — no stack traces/leaks in production
-- [x] AuditLog on login/signup, admin list/disable/delete/role-change,
-      custom-topic/pattern delete
-- [x] IDOR: every query scoped by `userId`; global topics/patterns cannot be
-      deleted by users; custom deletes verify ownership
-- [x] Account deletion cascade purges all user rows (questions, attempts,
+- [x] AuditLog on login, signup and admin operations
+- [x] Tracker data is scoped by user, with read access to the global curriculum
+- [x] Account deletion cascade purges all user rows (questions,
       revisions, settings, custom topics/patterns)
 
 Ongoing operational checklist:
@@ -161,7 +162,7 @@ Data the operator can access:
   self-hosted app. Emails + hashed passwords + progress metrics.
 - Passwords are `bcrypt` (cost 12). The app stores no other PII.
 - Account deletion (`/api/auth/delete-account` or admin delete) removes:
-  Questions, Attempts, Revisions, Settings, custom Topics/Patterns, and the
+  Questions, Revisions, Settings, custom Topics/Patterns, and the
   User row. Global curriculum and Pattern Hunt bank are never touched.
 - AuditLog rows remain for accountability (they reference the user id, not email).
 
@@ -186,7 +187,7 @@ Before go-live:
 - [ ] `JWT_SECRET` is a fresh `openssl rand -hex 48` value (not the sample)
 - [ ] Sign up two test accounts; verify `/api/data` returns the 24 global topics + ~254 patterns
 - [ ] Verify a disabled user gets `Account is disabled` and cannot call `/api/*`
-- [ ] Verify logout clears the cookie and `/api/auth/me` returns 401
+- [ ] Verify logout clears the cookie and `/api/data` returns 401
 - [ ] Verify cross-user protection: user A cannot read/modify user B's question ids (they 404)
 - [ ] Confirm non-admin gets 403 on `/api/admin/*`; only DB-promoted admin succeeds
 - [ ] Confirm admin delete of a user removes their rows (check table counts)

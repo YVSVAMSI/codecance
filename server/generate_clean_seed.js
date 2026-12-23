@@ -1,6 +1,5 @@
 import fs from 'fs';
 import { PATTERN_HUNT_PROBLEMS } from './seedPatternHunt.js';
-import { ROADMAP_SOURCE } from './seedRoadmap.js';
 
 const seenTitles = new Set();
 const cleanProblems = [];

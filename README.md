@@ -103,8 +103,8 @@ The built app is emitted to `dist/`. In production mode (`NODE_ENV=production`),
 │   ├── config.js         # Env-driven config + fail-fast in production
 │   ├── audit.js          # AuditLog writer
 │   ├── routes/
-│   │   ├── auth.js       # Signup / login / logout / JWT-cookie auth / RBAC
-│   │   └── tracker.js    # Data, pattern hunt, questions, revisions, settings, admin
+│   │   ├── auth.js       # Signup / login / logout / JWT-cookie auth / RBAC / admin
+│   │   └── tracker.js    # Data, pattern hunt, questions, revisions, settings
 │   ├── seedRoadmap.js    # Global A2Z roadmap seed (topics + patterns)
 │   ├── seedPatternHunt.js# 500+ Pattern Hunt problem bank
 │   └── semanticEvaluator.js # Pattern-recognition evaluation engine
@@ -159,16 +159,9 @@ All `/api/*` routes except the auth calls below require a valid session cookie.
 | POST   | `/api/auth/resend-otp`       | Request a new code (60s cooldown, rate-limited) |
 | POST   | `/api/auth/login`            | Log in (rejects unverified accounts), sets session cookie |
 | POST   | `/api/auth/logout`           | Clear session cookie                    |
-| GET    | `/api/auth/me`               | Current user (id, name, email, role, verified) |
 | DELETE | `/api/auth/delete-account`   | Delete account and all user data        |
-| GET    | `/api/data`                  | Topics, patterns, questions, revisions, settings |
-| GET    | `/api/pattern-hunt`          | Pattern Hunt problems + user progress   |
-| POST   | `/api/pattern-hunt/submit`   | Log an attempt with semantic evaluation |
-| POST   | `/api/topics`                | Add a custom topic                      |
-| DELETE | `/api/topics/:id`            | Delete a custom topic (cascade)         |
-| POST   | `/api/patterns`              | Add a custom pattern                    |
-| DELETE | `/api/patterns/:id`          | Delete a custom pattern (cascade)       |
-| PUT    | `/api/questions/:id`         | Update a question                       |
+| GET    | `/api/data`                  | Current user, topics, patterns with counts, questions, revisions, settings, problems with progress, and weak spots |
+| POST   | `/api/pattern-hunt/submit`   | Log an attempt and return evaluation, questions, problems with progress, and weak spots |
 | DELETE | `/api/questions/:id`         | Delete a question + revisions           |
 | POST   | `/api/revisions`             | Submit a revision                       |
 | PUT    | `/api/settings`              | Save revision-algorithm settings        |
@@ -176,8 +169,9 @@ All `/api/*` routes except the auth calls below require a valid session cookie.
 | PATCH  | `/api/admin/users/:id`       | (Admin) Set role / enable / disable     |
 | DELETE | `/api/admin/users/:userId`   | (Admin) Delete a user + data            |
 
-Global topics/patterns cannot be deleted by regular users; only custom content
-created by that user is deletable.
+Existing custom topics and patterns remain visible to their owners. Clients should use
+`GET /api/data` for session and tracker loading. It replaces `GET /api/auth/me` and
+`GET /api/pattern-hunt`.
 
 ## Troubleshooting
 
