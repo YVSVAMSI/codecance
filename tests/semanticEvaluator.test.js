@@ -1,3 +1,4 @@
+import { problemGuides } from '../server/problemGuides.js';
 import { describe, it, expect } from 'vitest';
 import { PATTERN_HUNT_PROBLEMS } from '../server/seedPatternHunt.js';
 import { PATTERN_FAMILIES, evaluateSemanticAnswer } from '../server/semanticEvaluator.js';
@@ -230,5 +231,54 @@ describe('Pattern Hunt families', () => {
     const result = evaluateSemanticAnswer(answer, expected);
     expect(result.recognizedPattern).toBe(recognized);
     expect(result.validApproach).toBe(valid);
+  });
+});
+
+describe('Problem-specific grading', () => {
+  it('covers all 500 titles with full, partial and unrelated answers', () => {
+    expect(problemGuides.size).toBe(500);
+    for (const { title, patternName } of PATTERN_HUNT_PROBLEMS) {
+      const guide = problemGuides.get(title);
+      expect(guide, title).toBeDefined();
+      expect(guide.accepted.length, title).toBeGreaterThan(1);
+      expect(guide.related.length, title).toBeGreaterThan(0);
+      for (const [answers, credit] of [[guide.accepted, 1], [guide.related, 0.5], [['no idea'], 0]]) {
+        for (const answer of answers) {
+          const result = evaluateSemanticAnswer(answer, patternName, title);
+          expect(result.credit, title + ' / ' + answer).toBe(credit);
+          expect(result.validApproach).toBe(credit === 1);
+          if (result.isAlternativeApproach) {
+            expect(result.feedbackExplanation).toContain('Valid Alternative Approach');
+            expect(result.feedbackExplanation.length).toBeGreaterThan(100);
+          } else {
+            expect(result.feedbackExplanation).toContain(guide.explanation);
+          }
+        }
+      }
+    }
+  });
+
+  it.each([
+    ['Two Sum (sorted array)', 'Sliding window', 0.5],
+    ['Two Sum (sorted array)', 'Sliding window for Two Sum', 0.5],
+    ['Two Sum (sorted array)', 'compare only the endpoints', 1],
+    ['Two Sum (sorted array)', 'try all pairs', 1],
+    ['Two Sum (sorted array)', 'use binary search for the complement', 1],
+    ['Two Sum (sorted array)', 'use a pointer to iterate', 0],
+    ['Two Sum (sorted array)', 'BFS', 0],
+    ['Number of Islands', 'union-find', 1],
+    ['Number of Islands', 'depth-first search', 1],
+    ['Number of Islands', 'breadth first search', 1],
+    ['Shortest Path in Binary Matrix', 'DFS', 0.5],
+    ['Daily Temperatures', 'stack', 0.5],
+    ['Daily Temperatures', 'monotonic stack', 1],
+    ['Coin Change (minimum coins)', 'greedy', 0.5],
+    ['Coin Change (minimum coins)', 'House Robber', 0],
+    ['Kth Largest Element in an Array', 'quick select', 1],
+    ['Longest Palindromic Substring', 'expand around center', 1],
+    ['Subarray Sum Equals K', 'sliding window', 0.5],
+  ])('grades %s using "%s"', (title, answer, credit) => {
+    const problem = PATTERN_HUNT_PROBLEMS.find(p => p.title === title);
+    expect(evaluateSemanticAnswer(answer, problem.patternName, title).credit).toBe(credit);
   });
 });

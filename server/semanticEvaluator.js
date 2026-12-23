@@ -1,3 +1,5 @@
+import { problemGuides } from './problemGuides.js';
+
 /**
  * Semantic Concept & Pattern Evaluator for DSA Pattern Hunt
  * Evaluates the meaning, intent, data structures, techniques, and validity of user answers.
@@ -54,7 +56,7 @@ const PATTERN_KNOWLEDGE_BASE = {
       /maintain\s+(?:left|start)\s+and\s+(?:right|end)/i,
       /use\s+two\s+indices/i,
       /\bsort\s+and\s+find\s+(?:a\s+)?pair\b/i,
-      /\btarget\s+minus\s+current\b/i
+      /\b(?:sum|add|compare)\s+(?:only\s+)?(?:the\s+)?(?:two\s+)?(?:endpoints|end points|ends)\b/i
     ]
   },
 
@@ -95,6 +97,7 @@ const PATTERN_KNOWLEDGE_BASE = {
     canonicalName: "Hashing / HashMap",
     aliases: ["hashing", "hashmap", "hash map", "hash set", "hashset", "dictionary", "dict", "map", "frequency map", "hash table", "hashtable"],
     phraseMatchers: [
+      /\btarget\s+minus\s+current\b/i,
       /store\s+frequenc(?:y|ies)\s+in\s+(?:a\s+)?map/i,
       /lookup\s+in\s+o\(1\)/i,
       /hash\s+map\s+to\s+store/i,
@@ -244,13 +247,59 @@ const FAMILY_MEMBERS = {
 };
 
 const EXTRA_ALIASES = {
-  "Two Pointer": ["2 sum", "3 sum", "4 sum", "pair sum", "triplet sum", "quadruplet sum"],
+  "Brute Force": ["brute-force", "bruteforce", "nested loops", "double loop", "exhaustive search", "check every pair", "try all pairs", "check all pairs", "enumerate all pairs", "two nested loops"],
+  "Hashing": ["hashing", "hash", "frequency table", "unordered_map", "unordered_set", "complement lookup"],
+  "Binary Search": ["bisection", "lower_bound", "upper_bound", "binary-search"],
+  "Sliding Window": ["sliding-window", "slidingwindow", "fixed size sliding window", "variable length window"],
+  "Two Pointer": ["opposite pointers", "left and right pointers", "2 sum", "3 sum", "4 sum", "pair sum", "triplet sum", "quadruplet sum", "two-pointer", "two-pointers", "twopointers", "twopointer", "opposite ends", "left and right indices", "slow and fast pointers", "read and write pointers"],
+  "Fast & Slow Pointer": ["slow and fast", "floyd's cycle detection", "floyd cycle detection", "hare and tortoise"],
+  "BFS": ["breadth-first search", "multi source bfs", "bidirectional search", "multi-source bfs"],
+  "DFS": ["depth-first search", "flood fill"],
+  "Dijkstra": ["dijkstra's algorithm", "dijkstras"],
+  "Bellman-Ford": ["bellman ford"],
+  "Floyd-Warshall": ["floyd warshall"],
+  "Fenwick Tree": ["bit", "binary indexed tree", "fenwick"],
+  "Line Sweep": ["sweep line", "sweep-line", "event sweep"],
+  "Counting": ["counting sort", "frequency counting", "frequency array", "bucket sort", "bucket counting"],
+  "Ordered Map": ["balanced tree", "treemap", "tree map", "ordered set", "multiset", "sorted set", "sorted map"],
+  "Center Expansion": ["expand around center", "expand around the center", "expand from center", "expand around centre"],
+  "Manacher": ["manacher's algorithm"],
+  "Rolling Hash": ["rabin karp", "rabin-karp"],
+  "Z Algorithm": ["z function", "z-algorithm"],
+  "Recursion": ["recursive", "recursively"],
+  "Divide and Conquer": ["divide & conquer", "divide-and-conquer"],
+  "Prefix Sum": ["prefixsum", "prefix sums", "cumulative sums"],
+  "Prefix Product": ["prefix and suffix products", "prefix products", "prefix suffix product"],
+  "Arithmetic": ["math", "mathematics", "digit extraction"],
+  "Bit Manipulation": ["bitmask", "bitwise", "bit counting", "bit masking", "bitset"],
+  "Deque": ["double ended queue"],
+  "Queue": ["fifo"],
+
+  "Trie": ["prefix tree", "prefix trie"],
+  "Linked List": ["linkedlist"],
+  "Doubly Linked List": ["dll", "doubly-linked list"],
+  "Fisher-Yates": ["fisher yates", "knuth shuffle"],
+  "A Star": ["a-star"],
+  "Merge Sort": ["mergesort", "merge-sort"],
+  "Meet in the Middle": ["meet-in-the-middle", "mitm"],
+  "Tarjan": ["low link", "low-link"],
+  "Inclusion Exclusion": ["inclusion-exclusion"],
+  "Square Root Decomposition": ["sqrt decomposition"],
+  "Skip List": ["skiplist"],
+  "Randomized Levels": ["random levels", "random promotion", "layered linked lists"],
+  "Parametric Search": ["search on answer", "search the answer space"],
+  "Priority Search": ["best first search", "best-first search", "uniform cost search"],
+  "Direct Addressing": ["direct address table", "direct indexing"],
+  "Stack": ["lifo", "two stacks"],
+  "Random Sampling": ["uniform sampling"],
+  "Monotonic Stack": ["monotone stack", "increasing stack", "decreasing stack"],
+
   "Union Find": ["dsu", "disjoint set", "union-find"],
   "Binary Search Tree": ["bst"],
   "Lowest Common Ancestor": ["lca"],
-  "Dynamic Programming": ["lis", "lcs"],
+  "Dynamic Programming": ["memoisation", "memoize", "memoise", "tabulate", "bitmask dp", "bottom up", "top down", "bottom-up", "top-down"],
   "Topological Sort": ["toposort", "kahn's algorithm"],
-  "Heap": ["priority queue", "max heap", "two heaps"],
+  "Heap": ["priority queue", "max heap", "min heap", "two heaps", "min-heap", "max-heap", "priority_queue", "minheap", "maxheap", "heaps"],
   "Monotonic Queue": ["monotonic deque"],
   "Kadane's Algorithm": ["kadane", "kadanes"],
   "Dutch National Flag": ["three way partition", "dnf"],
@@ -296,6 +345,7 @@ const families = new Set([
   ...Object.keys(FAMILY_MEMBERS),
   ...Object.keys(EXTRA_ALIASES),
   ...STANDALONE,
+  ...Array.from(problemGuides.values()).flatMap(guide => [...guide.accepted, ...guide.related]),
 ]);
 
 export const PATTERN_FAMILIES = Object.fromEntries(
@@ -303,7 +353,7 @@ export const PATTERN_FAMILIES = Object.fromEntries(
 );
 
 function aliasRegex(alias) {
-  const escaped = alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+  const escaped = alias.replace(/-/g, ' ').replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
   // Names ending in punctuation, such as "(DFS)", need a non-word lookahead.
   return new RegExp('\\b' + escaped + '(?!\\w)', 'i');
 }
@@ -315,43 +365,69 @@ const matchers = [...families].flatMap(family => {
   ]);
   const aliasMatchers = [...aliases].map(alias => {
     // Generic BST operation names are meaningful only as complete answers.
-    if (['Search', 'Insert', 'Delete'].includes(alias)) return new RegExp('^' + alias + '$', 'i');
-    return aliasRegex(alias);
+    const regex = ['Search', 'Insert', 'Delete'].includes(alias)
+      ? new RegExp('^' + alias + '$', 'i')
+      : aliasRegex(alias);
+    const member = FAMILY_MEMBERS[family]?.includes(alias) ? alias : null;
+    return { family, regex, member, confidence: 0.95 };
   });
   return [
-    ...aliasMatchers.map(regex => ({ family, regex, confidence: 0.95 })),
+    ...aliasMatchers,
     ...(info?.phraseMatchers || []).map(regex => ({ family, regex, confidence: 0.98 })),
   ];
 });
 
-function bestMatch(input, expected, alternatives) {
-  if (NEGATIVE_MATCHERS.some(regex => regex.test(input))) return null;
+function bestMatch(input, expected, alternatives, related, patternName) {
+  if (!input || NEGATIVE_MATCHERS.some(regex => regex.test(input))) return null;
+  const lower = input.toLowerCase();
   let best = null;
-  for (const { family, regex, confidence } of matchers) {
+  for (const { family, regex, member, confidence } of matchers) {
+    // A sibling problem name (e.g. House Robber for Coin Change) is not a technique.
+    if (member && member !== patternName && family !== 'Heap') continue;
+    if (member && lower !== member.toLowerCase().replace(/-/g, ' ')) continue;
     const match = regex.exec(input);
-    if (!match) continue;
+    if (!match || /\b(?:not|avoid|without|don't use)\s+$/i.test(input.slice(0, match.index))) continue;
     const direct = family === expected;
-    const alternative = alternatives.includes(family);
+    const valid = direct || alternatives.includes(family);
+    const credit = valid ? 1 : related.includes(family) ? 0.5 : 0;
     const length = match[0].length;
     // A complete label like "topological sort" outranks a nested alias like "sort".
-    const exact = length === input.length;
-    const score = confidence + (exact ? 3 : 0) + (direct ? 2 : alternative ? 1 : 0);
+    const score = confidence + (length === input.length ? 4 : 0) + credit * 2 + Number(direct);
     if (!best || score > best.score || (score === best.score && length > best.length)) {
-      best = { family, score, length, confidence, direct, valid: direct || alternative };
+      best = { family, score, length, confidence, direct, valid, credit };
     }
   }
   return best;
 }
 
-export function evaluateSemanticAnswer(userAnswer, expectedPatternName) {
+const alternativeHints = {
+  Hashing: 'Choose a lookup key for each candidate. Keep its index, count or state so you can check for a match without rescanning earlier items.',
+  'Brute Force': 'Check every candidate against the problem constraints. This works as a baseline, though large inputs may exceed the time limit.',
+  DFS: 'Explore one branch at a time. Keep the state needed for that path and mark visits carefully to avoid repeating work.',
+  BFS: 'Start with the initial states in a queue. Visit each reachable neighbor in turn and track the states already processed.',
+  'Union Find': 'Give each item a representative. Merge connected items and compare representatives to identify components.',
+  Quickselect: 'Partition around a pivot and continue only on the side containing the requested rank. The other side can be discarded.',
+  'Dynamic Programming': 'Define the state that captures the remaining choices. Cache each result and combine smaller states instead of solving them repeatedly.',
+  Backtracking: 'Build one candidate at a time. Undo each choice before trying the next and prune branches that cannot produce a valid answer.',
+};
+
+function familyLabel(family) {
+  return PATTERN_KNOWLEDGE_BASE[family]?.canonicalName || family;
+}
+
+export function evaluateSemanticAnswer(userAnswer, expectedPatternName, problemTitle) {
   const input = typeof userAnswer === 'string' ? userAnswer.trim() : '';
   const recognizedDataStructures = DATA_STRUCTURE_PATTERNS.filter(ds => ds.regex.test(input)).map(ds => ds.name);
   const recognizedTechniques = TECHNIQUE_PATTERNS.filter(t => t.regex.test(input)).map(t => t.name);
-  const expected = PATTERN_FAMILIES[expectedPatternName];
-  const match = bestMatch(input, expected, ALTERNATIVES[expectedPatternName] ?? []);
-  const recognizedPatternName = match
-    ? PATTERN_KNOWLEDGE_BASE[match.family]?.canonicalName || match.family
-    : null;
+  const guide = problemGuides.get(problemTitle);
+  const normalized = input.replace(/\s+/g, ' ').replace(/[-‐‑–]/g, ' ');
+  const expected = guide?.accepted[0] ?? PATTERN_FAMILIES[expectedPatternName];
+  const expectedPattern = familyLabel(expected) || expectedPatternName;
+  const alternatives = guide ? guide.accepted.slice(1) : ALTERNATIVES[expectedPatternName] ?? [];
+  const related = guide?.related ?? (expected === "Two Pointer" ? ["Sliding Window"] : []);
+  const match = bestMatch(normalized, expected, alternatives, related, expectedPatternName);
+  const credit = match?.credit ?? 0;
+  const recognizedPatternName = match ? familyLabel(match.family) : null;
   const validApproach = match?.valid ?? false;
   const isAlternativeApproach = validApproach && !match.direct;
   const highestConfidence = match?.confidence ?? 0;
@@ -361,21 +437,34 @@ export function evaluateSemanticAnswer(userAnswer, expectedPatternName) {
   if (!input) {
     feedbackExplanation = 'No answer provided. Please describe the data structure, pattern, or technique.';
   } else if (validApproach) {
-    const techStr = recognizedTechniques.length > 0 ? ` (Techniques: ${recognizedTechniques.join(" + ")})` : "";
-    if (isAlternativeApproach) {
-      feedbackExplanation = `✓ Valid Alternative Approach! Recognized: ${recognizedPatternName}${techStr}. While the primary benchmark pattern is ${expectedPatternName}, your proposed method is a fully valid solution for this problem!`;
-    } else {
-      feedbackExplanation = `✓ Correct! Recognized Pattern: ${recognizedPatternName}${techStr}. Excellent reasoning — your proposed approach is directly applicable for this problem!`;
-    }
+    feedbackExplanation = isAlternativeApproach
+      ? `Valid Alternative Approach! You identified ${recognizedPatternName}. The suggested technique is ${expectedPattern}.`
+      : `Correct! You identified ${expectedPattern}.`;
+  } else if (credit === 0.5) {
+    feedbackExplanation = `${recognizedPatternName} is related. Try ${expectedPattern} for the next step.`;
+  } else if (guide) {
+    feedbackExplanation = recognizedPatternName
+      ? `I couldn't verify ${recognizedPatternName} for this problem. Try ${expectedPattern}.`
+      : 'Describe the technique and how it works, then try again.';
   } else if (recognizedDataStructures.length > 0 && !recognizedPatternName) {
-    feedbackExplanation = `⚠️ Partial Understanding. Data Structure identified (${recognizedDataStructures.join(", ")}), but the problem-solving pattern/technique was missing. Consider how sorting, two pointers, or sliding window applies here.`;
+    feedbackExplanation = `Partial Understanding. You identified ${recognizedDataStructures[0]}. The suggested technique is ${expectedPattern}.`;
   } else if (recognizedPatternName) {
-    feedbackExplanation = `❌ ${recognizedPatternName} is not appropriate for this problem. This problem is best recognized as a ${expectedPatternName} pattern.`;
+    feedbackExplanation = `${recognizedPatternName} is not appropriate for this problem. Try ${expectedPattern}.`;
   } else {
-    feedbackExplanation = `❌ Unrecognized approach. Consider analyzing the problem structure — for example, sorting + two pointers or sliding window.`;
+    feedbackExplanation = `Try describing how you would apply ${expectedPattern}.`;
+  }
+
+  if (guide && input) {
+    const explanation = isAlternativeApproach && (guide.hints?.[match.family] ?? alternativeHints[match.family]);
+    feedbackExplanation += explanation
+      ? ' ' + explanation
+      : (isAlternativeApproach ? ' For comparison, here’s the suggested approach. ' : ' ') + guide.explanation;
   }
 
   return {
+    credit,
+    alternatives: alternatives.map(familyLabel),
+    expectedPattern,
     recognizedDataStructure: recognizedDataStructures[0] || null,
     dataStructures: recognizedDataStructures,
     recognizedPattern: recognizedPatternName,
